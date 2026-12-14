@@ -61,6 +61,18 @@ update_task("tasks.json", tid, status="done")
 
 > Never edit `tasks.json` by hand to add tasks. Run `python tasklock.py add ...`, take the printed ID, then use it.
 
+## Reconcile: tasks that were finished but never closed / 找出「做完沒結案」的任務
+
+Agents often finish work, write it in a handover log, and forget to flip the task to `done`.
+
+```bash
+python tasklock.py reconcile --handover HANDOVER.md        # read-only report
+```
+
+It scans the newest entries of a markdown log (entries start with `## `, newest on top) and lists open tasks whose ID
+shows up next to completion wording ("all done and verified", "marked done", "closed out"...) and no negation
+("not done yet", "needs review"...). It never changes a status - check the evidence, then run `update --status done`.
+
 ## File format
 
 ```json

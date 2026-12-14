@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tasklock"
-version = "1.0.1"
+version = "1.1.0"
 description = "Collision-free task IDs for a shared tasks.json used by several AI coding agents"
 readme = "README.md"
 license = {text = "MIT"}

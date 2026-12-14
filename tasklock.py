@@ -29,6 +29,8 @@ Pure standard library, Python 3.8+. MIT License.
 """
 import argparse
 import hashlib
+import io
+import re
 import json
 import os
 import sys
@@ -182,6 +184,37 @@ def dedupe(path, dry_run=False):
         return mapping
 
 
+OPEN_STATUSES = {"active", "doing", "pending", "backlog", "review", "paused", "hold"}
+_POS = re.compile(r"(closed out|marked done|set to done|status[ ]?(->|=|→)[ ]?done|all done|completed and verified|"
+                  r"verified[, ]+done|accepted by|已結案|標done|改done|完成並結案|全部完成|驗收通過)", re.I)
+_NEG = re.compile(r"(not done|not yet|unfinished|still (open|todo)|pending (review|verification)|keep (active|open)|"
+                  r"不done|未done|未完成|尚未|待.{0,4}(驗|確認)|維持(active|doing|review))", re.I)
+
+
+def reconcile(path, handover, window=1800, max_entries=600):
+    """Find tasks that are still open although a recent handover entry says they are finished.
+
+    Reads a markdown handover log (entries start with '## '), looks at the newest `max_entries`
+    entries, and reports open tasks whose ID appears in an entry that contains completion wording
+    and no negation. Report only - it never changes a status."""
+    tasks = load(path).get("tasks", [])
+    opened = {t["id"]: t for t in tasks if t.get("status") in OPEN_STATUSES and t.get("id")}
+    with io.open(handover, "r", encoding="utf-8") as f:
+        text = f.read()
+    entries = re.split(r"\n(?=## )", text)
+    # entries are scanned in file order, so keep recent entries at the top of the log
+    hits = {}
+    for e in entries[:max_entries]:
+        head = e.split("\n", 1)[0]
+        body = e[:window]
+        for tid, t in opened.items():
+            if not re.search(r"(?<![0-9A-Za-z])" + re.escape(tid) + r"(?![0-9])", head + body):
+                continue
+            if _POS.search(body) and not _NEG.search(body):
+                hits.setdefault(tid, {"id": tid, "status": t.get("status"), "title": t.get("title", ""), "entry": head[:100]})
+    return list(hits.values())
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="tasklock", description="Collision-free tasks.json for multiple AI agents")
     p.add_argument("--file", default=os.environ.get("TASKLOCK_FILE", "tasks.json"))
@@ -206,6 +239,10 @@ def main(argv=None):
     d = sub.add_parser("dedupe", help="repair duplicate IDs already in the file")
     d.add_argument("--dry-run", action="store_true")
 
+    r = sub.add_parser("reconcile", help="report open tasks that a handover log says are finished (read-only)")
+    r.add_argument("--handover", required=True, help="markdown log whose entries start with '## '")
+    r.add_argument("--json", action="store_true")
+
     args = p.parse_args(argv)
     path = os.path.abspath(args.file)
     try:
@@ -223,6 +260,15 @@ def main(argv=None):
             else:
                 for t in ts:
                     print("{:<6} {:<8} {:<4} {}".format(t.get("id", ""), t.get("status", ""), t.get("prio", ""), t.get("title", "")))
+        elif args.cmd == "reconcile":
+            res = reconcile(path, os.path.abspath(args.handover))
+            if args.json:
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+            elif not res:
+                print("nothing to reconcile")
+            else:
+                for x in res:
+                    print("{:<6} [{}] {}  <= {}".format(x["id"], x["status"], x["title"][:50], x["entry"]))
         elif args.cmd == "dedupe":
             m = dedupe(path, args.dry_run)
             print(json.dumps({"renumbered": len(m), "dry_run": args.dry_run, "mapping": m}, ensure_ascii=False, indent=2))
